@@ -19,10 +19,11 @@ namespace UltimateGloveBall.App
     [MetaCodeSample("UltimateGloveBall")]
     public class PlayerPresenceHandler
     {
+        // Edgegap: one Arena destination. The server's location comes from the players, not from a Photon region.
+        public const string ARENA_DESTINATION = "Arena";
+
         private bool m_destinationReceived;
         private readonly Dictionary<string, string> m_destinationsAPIToDisplayName = new();
-        private readonly Dictionary<string, string> m_destinationsAPIToRegion = new();
-        private readonly Dictionary<string, string> m_regionToDestinationAPI = new();
 
         public GroupPresenceState GroupPresenceState { get; private set; }
 
@@ -54,12 +55,6 @@ namespace UltimateGloveBall.App
             );
         }
 
-        // Based on the region we are connected we use the right Arena Destination API
-        public string GetArenaDestinationAPI(string region)
-        {
-            return !m_regionToDestinationAPI.TryGetValue(region, out var destAPI) ? "Arena" : destAPI;
-        }
-
         public string GetDestinationDisplayName(string destinationAPI)
         {
             if (!m_destinationsAPIToDisplayName.TryGetValue(destinationAPI, out var displayName))
@@ -68,15 +63,6 @@ namespace UltimateGloveBall.App
             }
 
             return displayName;
-        }
-
-        public string GetRegionFromDestination(string destinationAPI)
-        {
-            if (!m_destinationsAPIToRegion.TryGetValue(destinationAPI, out var region))
-            {
-                region = "usw";
-            }
-            return region;
         }
 
         private void OnGetDestinations(Message<Oculus.Platform.Models.DestinationList> message)
@@ -91,16 +77,6 @@ namespace UltimateGloveBall.App
                 {
                     var apiName = destination.ApiName;
                     m_destinationsAPIToDisplayName[apiName] = destination.DisplayName;
-                    // For Arenas we detect what region they are in by betting the region in the deeplink message
-                    if (apiName.StartsWith("Arena"))
-                    {
-                        var msg = JsonUtility.FromJson<ArenaDeepLinkMessage>(destination.DeeplinkMessage);
-                        m_destinationsAPIToRegion[apiName] = msg.Region;
-                        if (!string.IsNullOrEmpty(msg.Region))
-                        {
-                            m_regionToDestinationAPI[msg.Region] = apiName;
-                        }
-                    }
                 }
             }
             m_destinationReceived = true;

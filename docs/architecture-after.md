@@ -92,7 +92,8 @@ Upstream files stay as close to Meta's as possible; new code lives in `Assets/Ed
 |---|---|
 | `Packages/com.meta.multiplayer.netcode-photon/Core/NetworkLayer.cs` | Photon Realtime calls replaced by UnityTransport connect/start-server; host, migration and restore states removed; public callbacks kept where the game uses them. |
 | `Packages/com.meta.multiplayer.netcode-photon/Core/NetworkSession.cs` | Fallback-host election removed; voice room kept. |
-| `Assets/UltimateGloveBall/Prefabs/App/NetworkLayer.prefab` | `PhotonRealtimeTransport` → `UnityTransport` (port 7777). The only prefab edit. |
+| `Assets/UltimateGloveBall/Prefabs/App/NetworkLayer.prefab` | `PhotonRealtimeTransport` → `UnityTransport` (port 7777), `PhotonConnectionHandler` removed. The only prefab edit. |
+| `Packages/com.meta.multiplayer.netcode-photon/Core/SceneLoader.cs` | Networked scene loads are driven by the server (`IsServer`), not by "a client that is also the host". |
 | `Assets/UltimateGloveBall/Scripts/App/NetworkStateHandler.cs` | No host player spawn; session spawned by the server bootstrap; migration callbacks removed. |
 | `Assets/UltimateGloveBall/Scripts/App/NavigationController.cs` | Quick/Host Match → matchmaker; Join/Watch/invite → server address from presence. |
 | `Assets/UltimateGloveBall/Scripts/App/UGBApplication.cs` | Skip Platform SDK on the server; parse `edgegap-…` lobby IDs from join intents. |
@@ -101,14 +102,15 @@ Upstream files stay as close to Meta's as possible; new code lives in `Assets/Ed
 | `Assets/UltimateGloveBall/Scripts/Arena/Gameplay/GameManager.cs` | Start/Restart buttons for every player in pre/post-game, routed through a `ServerRpc`; host-migration resume removed. |
 | `Assets/UltimateGloveBall/Scripts/Arena/Player/PlayerStateNetwork.cs` | No "master" player (`IsHost` is always false on clients). |
 | `Assets/UltimateGloveBall/Scripts/MainMenu/SettingsMenu.cs`, `Arena/Player/Menu/DebugInfoMenu.cs` | Region selector removed; debug panel shows the Edgegap location instead of the Photon region. |
-| `Packages/manifest.json` | Add `com.unity.transport`, the Edgegap Unity plugin and the Edgegap Unity SDK. |
+| `Packages/manifest.json` | Add the Edgegap Unity plugin and the Edgegap Unity SDK (Unity Transport already comes with NGO). |
 
 **Removed**
 | File | Why |
 |---|---|
 | `Assets/UltimateGloveBall/Scripts/App/PhotonConnectionHandler.cs` | Photon room options and random-join filters; no Photon rooms now. |
-| `Packages/com.community.netcode.transport.photon-realtime@b28923aa5d/` | Replaced by Unity Transport. (Photon Voice stays in `Packages/Photon`.) |
 | `Assets/UltimateGloveBall/Scripts/App/NetworkRegionMapping.cs` | Photon region names. |
+
+The Photon Realtime transport package stays in `Packages/`: its Photon Realtime library is what Photon Voice is built on. Only its NGO transport class is no longer used.
 
 Host migration is deleted rather than left behind a define: with a dedicated server it has no job, and dead code paths would make the diff harder for Meta's reviewers to read. `CHANGES.md` lists each removal and why.
 

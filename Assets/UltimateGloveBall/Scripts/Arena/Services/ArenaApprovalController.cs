@@ -35,6 +35,7 @@ namespace UltimateGloveBall.Arena.Services
             Success,
             PlayerFull,
             SpectatorFull,
+            NoMatchFound, // Edgegap: the matchmaker found no match in time (client side only)
         }
 
         // This is used in ApprovalCheck as a light protection for DDOS attack and large payload of garbage data
@@ -49,13 +50,12 @@ namespace UltimateGloveBall.Arena.Services
         private readonly HashSet<ulong> m_playersClientIds = new();
         private readonly HashSet<ulong> m_spectatorClientIds = new();
 
-        private bool m_playersSetFull;
-        private bool m_spectatorsSetFull;
-
         private void Start()
         {
             DontDestroyOnLoad(gameObject);
             m_networkManager.ConnectionApprovalCallback += ApprovalCheck;
+            // Edgegap: a dedicated server never approves a host, so track disconnections from the start.
+            m_networkManager.OnClientDisconnectCallback += OnClientDisconnected;
         }
 
         private void OnDestroy()
@@ -63,6 +63,7 @@ namespace UltimateGloveBall.Arena.Services
             if (m_networkManager != null)
             {
                 m_networkManager.ConnectionApprovalCallback -= ApprovalCheck;
+                m_networkManager.OnClientDisconnectCallback -= OnClientDisconnected;
             }
         }
 
@@ -86,8 +87,6 @@ namespace UltimateGloveBall.Arena.Services
                 m_playersClientIds.Clear();
                 m_spectatorClientIds.Clear();
                 _ = m_playersClientIds.Add(clientId);
-                // Register on client disconnected when host connects
-                m_networkManager.OnClientDisconnectCallback += OnClientDisconnected;
                 response.Approved = true;
                 return;
             }
@@ -102,29 +101,11 @@ namespace UltimateGloveBall.Arena.Services
                 {
                     Debug.Log($"{clientId} - PLAYER CONNECTED APPROVED");
                     _ = m_playersClientIds.Add(clientId);
-                    if (m_playersClientIds.Count >= MAX_PLAYER_COUNT)
-                    {
-                        var props = new ExitGames.Client.Photon.Hashtable()
-                        {
-                            {PhotonConnectionHandler.PLAYER_SLOT_OPEN, 0}
-                        };
-                        UGBApplication.Instance.NetworkLayer.SetRoomProperty(props);
-                        m_playersSetFull = true;
-                    }
                 }
                 else
                 {
                     Debug.Log($"{clientId} - SPECTATOR CONNECTED APPROVED");
                     _ = m_spectatorClientIds.Add(clientId);
-                    if (m_spectatorClientIds.Count >= MAX_SPECTATOR_COUNT)
-                    {
-                        var props = new ExitGames.Client.Photon.Hashtable()
-                        {
-                            {PhotonConnectionHandler.SPECTATOR_SLOT_OPEN, 0}
-                        };
-                        UGBApplication.Instance.NetworkLayer.SetRoomProperty(props);
-                        m_spectatorsSetFull = true;
-                    }
                 }
 
                 response.Approved = true;
@@ -171,26 +152,6 @@ namespace UltimateGloveBall.Arena.Services
             // remove the client from the proper list
             _ = m_playersClientIds.Remove(clientId);
             _ = m_spectatorClientIds.Remove(clientId);
-
-            if (m_playersSetFull && m_playersClientIds.Count < MAX_PLAYER_COUNT)
-            {
-                var props = new ExitGames.Client.Photon.Hashtable() { { PhotonConnectionHandler.PLAYER_SLOT_OPEN, 1 } };
-                UGBApplication.Instance.NetworkLayer.SetRoomProperty(props);
-                m_playersSetFull = false;
-            }
-
-            if (m_spectatorsSetFull && m_spectatorClientIds.Count < MAX_SPECTATOR_COUNT)
-            {
-                var props = new ExitGames.Client.Photon.Hashtable() { { PhotonConnectionHandler.SPECTATOR_SLOT_OPEN, 1 } };
-                UGBApplication.Instance.NetworkLayer.SetRoomProperty(props);
-                m_spectatorsSetFull = false;
-            }
-
-            if (clientId == m_networkManager.LocalClientId)
-            {
-                // when server gets disconnected we clean up
-                m_networkManager.OnClientDisconnectCallback -= OnClientDisconnected;
-            }
         }
 
         private static void SendServerToClientSetDisconnectReason(ulong clientID, int status)

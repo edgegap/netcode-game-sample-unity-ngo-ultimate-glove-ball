@@ -91,9 +91,9 @@ namespace UltimateGloveBall.MainMenu
         public void OnWatchMatchClicked()
         {
             Debug.Log("WATCH MATCH");
-            DisableButtons();
-            UGBApplication.Instance.NavigationController.WatchRandomMatch();
-            m_menuMusicFader.FadeOut();
+            // Edgegap: each arena is its own dedicated server and the matchmaker only creates new matches,
+            // so spectating goes through a friend's presence (Watch in the Friends list).
+            ChangeMenuState(MenuState.Friends);
         }
 
         public void OnFriendsClicked()
@@ -195,6 +195,8 @@ namespace UltimateGloveBall.MainMenu
                         "No more space for players, you can try to join a different arena.",
                     ArenaApprovalController.ConnectionStatus.SpectatorFull =>
                         "This arena has reached it's spectator limit.",
+                    ArenaApprovalController.ConnectionStatus.NoMatchFound =>
+                        "No match found right now. Try again, or host a match and invite your friends.",
                     ArenaApprovalController.ConnectionStatus.Success => throw new NotImplementedException(),
                     _ => throw new ArgumentOutOfRangeException(nameof(connectionStatus), connectionStatus, null),
                 };

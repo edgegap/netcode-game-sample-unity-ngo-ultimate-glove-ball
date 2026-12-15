@@ -37,7 +37,8 @@ namespace Meta.Multiplayer.Core
 
             SceneLoaded = false;
 
-            if (useNetManager && NetworkManager.Singleton.IsClient)
+            // Edgegap: only the server drives networked scene loads (a dedicated server is not a client).
+            if (useNetManager && NetworkManager.Singleton.IsServer)
             {
                 _ = NetworkManager.Singleton.SceneManager.LoadScene(scene, LoadSceneMode.Single);
                 return;

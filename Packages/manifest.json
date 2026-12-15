@@ -1,6 +1,8 @@
 {
   "dependencies": {
     "com.alexeyperov.unity-dependencies-hunter": "https://github.com/AlexeyPerov/Unity-Dependencies-Hunter.git#upm",
+    "com.edgegap.unity-sdk": "https://github.com/edgegap/sdk-unity-sessions-matchmaker-server-browser.git",
+    "com.edgegap.unity-servers-plugin": "https://github.com/edgegap/buildtool-unity-plugin.git",
     "com.marijnzwemmer.unity-toolbar-extender": "https://github.com/marijnz/unity-toolbar-extender.git",
     "com.meta.tutorial.framework": "https://github.com/meta-quest/Unity-UtilityPackages.git?path=com.meta.tutorial.framework",
     "com.meta.utilities": "https://github.com/meta-quest/Unity-UtilityPackages.git?path=com.meta.utilities",

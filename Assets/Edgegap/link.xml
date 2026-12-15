@@ -1,0 +1,9 @@
+<!-- Keep Edgegap SDK data classes intact under IL2CPP managed code stripping (Quest client builds use IL2CPP).
+     Newtonsoft.Json creates them via reflection, so the linker can't see they're used. -->
+<linker>
+  <assembly fullname="Edgegap.SDK" preserve="all" ignoreIfMissing="1" />
+  <assembly fullname="Assembly-CSharp" ignoreIfMissing="1">
+    <type fullname="GameTicketAttributes" preserve="all" />
+    <type fullname="GameGroupUpRequestDTO" preserve="all" />
+  </assembly>
+</linker>

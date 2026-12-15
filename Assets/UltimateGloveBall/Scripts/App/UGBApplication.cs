@@ -45,6 +45,13 @@ namespace UltimateGloveBall.App
 
         private void Start()
         {
+            // Edgegap: the dedicated server build runs no Platform SDK, XR or avatars; it starts the NGO server.
+            if (EdgegapBootstrap.IsServerBuild)
+            {
+                InitServer();
+                return;
+            }
+
             if (UnityEngine.Application.isEditor)
             {
                 if (NetworkSettings.Autostart)
@@ -109,9 +116,34 @@ namespace UltimateGloveBall.App
 
             yield return new WaitUntil(() => PlayerPresenceHandler.GroupPresenceState is { Destination: { } });
 
-            NetworkLayer.Init(
-                PlayerPresenceHandler.GroupPresenceState.LobbySessionID,
-                PlayerPresenceHandler.GetRegionFromDestination(PlayerPresenceHandler.GroupPresenceState.Destination));
+            // Edgegap: launched from an invite or a friend's Join, the lobby session ID names the server to join.
+            // -edgegapConnect <ip>:<port> joins a server directly (local tests).
+            var sessionId = PlayerPresenceHandler.GroupPresenceState.LobbySessionID;
+            var directAddress = EdgegapBootstrap.Arg("-edgegapConnect")?.Split(':');
+            if (directAddress is { Length: 2 } && ushort.TryParse(directAddress[1], out var directPort))
+            {
+                sessionId = EdgegapSessionAddress.ForAddress(directAddress[0], directPort);
+            }
+
+            NetworkLayer.Init(EdgegapSessionAddress.IsServerSession(sessionId)
+                ? () => NavigationController.JoinSessionRoutine(sessionId, LocalPlayerState.IsSpectator)
+                : null);
+        }
+
+        private void InitServer()
+        {
+            var port = EdgegapBootstrap.ServerListenPort();
+            PlayerPresenceHandler = new PlayerPresenceHandler();
+            NavigationController = new NavigationController(this, NetworkLayer, LocalPlayerState, PlayerPresenceHandler);
+            NetworkStateHandler = new NetworkStateHandler(this, NetworkLayer, NavigationController, Voip,
+                LocalPlayerState, PlayerPresenceHandler, InstantiateSession)
+            {
+                // Every player of this server joins the same Photon Voice room.
+                VoiceRoomName = $"ugb-{EdgegapServerLifecycle.RequestId ?? $"local-{port}"}",
+            };
+
+            Debug.Log($"Edgegap Server | Starting server on 0.0.0.0:{port}.");
+            NetworkLayer.StartServer(port);
         }
 
         private async Task InitializeOculusModules()

@@ -1,37 +1,32 @@
 // Copyright (c) Meta Platforms, Inc. and affiliates.
+// Modified by Edgegap: Unity Transport to an authoritative dedicated server instead of Photon Realtime
+// with a player host. Host migration is removed: the match lives on the server. See CHANGES.md.
 
 using System;
 using System.Collections;
-using System.Collections.Generic;
 using Meta.Utilities;
-using Netcode.Transports.PhotonRealtime;
-using Photon.Realtime;
 using Unity.Netcode;
+using Unity.Netcode.Transports.UTP;
 using UnityEngine;
 
 namespace Meta.Multiplayer.Core
 {
     /// <summary>
-    /// Handles network connection using the Unity Netcode API as well as the Photon connection.
-    /// It handles the connection, reconnection and disconnection of the user.
-    /// Register to the callbacks to handle different events through the connection flow. 
+    /// Handles network connection using the Unity Netcode API and Unity Transport.
+    /// Clients connect to a dedicated server address; the server build starts NGO as a server.
+    /// It handles the connection, connection retries and disconnection of the user.
+    /// Register to the callbacks to handle different events through the connection flow.
     /// </summary>
-    [RequireComponent(typeof(PhotonRealtimeTransport))]
-    public class NetworkLayer : MonoBehaviour, IConnectionCallbacks, IInRoomCallbacks
+    [RequireComponent(typeof(UnityTransport))]
+    public class NetworkLayer : MonoBehaviour
     {
         public enum ClientState
         {
             Disconnected,
             Disconnecting,
             StartingLobby,
-            StartingHost,
             StartingClient,
-            MigratingHost,
-            MigratingClient,
-            RestoringHost,
-            RestoringClient,
-            SwitchingPhotonRealtimeRoom,
-            SwitchingLobby,
+            StartingServer,
             Connected,
             ConnectedToLobby,
         }
@@ -40,32 +35,28 @@ namespace Meta.Multiplayer.Core
         // in ReceiveServerToClientSetDisconnectReason_CustomMessage
         private static Action<int> s_onDisconnectReasonReceivedStatic;
 
-        [SerializeField, AutoSet] private PhotonRealtimeTransport m_photonRealtime;
-        [SerializeField] private int m_retryToRestoreClientCount = 1;
+        [SerializeField, AutoSet] private UnityTransport m_transport;
 
-        private int m_restoreClientRetries = 0;
+        [Tooltip("A dedicated server may still be booting when its address arrives, so the client retries.")]
+        [SerializeField] private int m_connectAttempts = 10;
+        [SerializeField] private float m_connectRetryDelaySeconds = 2f;
 
         public Action<ulong> OnClientConnectedCallback;
         public Action<ulong> OnClientDisconnectedCallback;
-        public Func<ulong> OnMasterClientSwitchedCallback;
-        public Action OnHostLeftAndStartingMigration;
-        public Action StartHostCallback;
+        public Action StartServerCallback;
         public Action StartLobbyCallback;
         public Action StartClientCallback;
-        public Action RestoreHostCallback;
-        public Action RestoreClientCallback;
-        public Action<int> OnRestoreFailedCallback;
+        /// <summary>Called with a ConnectionStatus code when connecting fails or the server drops the client.</summary>
+        public Action<int> OnConnectionFailedCallback;
         public Func<string> GetOnClientConnectingPayloadFunc;
-        public Func<bool> CanMigrateAsHostFunc;
 
         public ClientState CurrentClientState { get; private set; } = ClientState.Disconnected;
 
-        public string CurrentRoom => m_photonRealtime?.RoomName ?? m_photonRealtime?.Client?.CurrentRoom?.Name;
+        /// <summary>Session ID of the server this client is on (shared through group presence), or null.</summary>
+        public string CurrentRoom { get; private set; }
 
-        public List<Region> EnabledRegions { get; private set; }
-
-        private bool m_callFailureOnDisconnect = false;
         private int m_failureCode = 0;
+        private bool m_hasFailureCode = false;
 
         private void OnEnable()
         {
@@ -75,41 +66,22 @@ namespace Meta.Multiplayer.Core
             s_onDisconnectReasonReceivedStatic = OnDisconnectReasonReceived;
         }
 
-        public string GetRegion()
-        {
-            return m_photonRealtime.Client?.CloudRegion;
-        }
-
-        public void SetRegion(string region)
-        {
-            m_photonRealtime.RegionOverride = region;
-            if (CurrentClientState == ClientState.ConnectedToLobby)
-            {
-                CurrentClientState = ClientState.SwitchingLobby;
-                m_photonRealtime.Shutdown();
-            }
-        }
-
-        public void SetRoomProperty(ExitGames.Client.Photon.Hashtable properties)
-        {
-            _ = m_photonRealtime.Client.CurrentRoom.SetCustomProperties(properties);
-        }
-
-        public void Init(string room, string region)
+        private void Start()
         {
             NetworkManager.Singleton.OnClientConnectedCallback += OnClientConnected;
-            m_photonRealtime.RoomName = room;
-            if (string.IsNullOrEmpty(room))
+            NetworkManager.Singleton.OnClientDisconnectCallback += OnClientDisconnected;
+        }
+
+        /// <summary>Client entry point: stay in the menu, or join the server a group presence session ID points to.</summary>
+        public void Init(Func<IEnumerator> joinSessionRoutine)
+        {
+            if (joinSessionRoutine == null)
             {
                 _ = StartCoroutine(StartLobby());
             }
             else
             {
-                // On init if we fail to load client we want to host a private game
-                // this failure will mostly come from in Editor when AutoJoining a specific room as teh first player.
-                m_photonRealtime.UsePrivateRoom = true;
-                m_photonRealtime.RegionOverride = region;
-                _ = StartCoroutine(StartClient());
+                _ = StartCoroutine(joinSessionRoutine());
             }
         }
 
@@ -118,307 +90,149 @@ namespace Meta.Multiplayer.Core
             _ = StartCoroutine(StartLobby());
         }
 
+        // The "lobby" is the main menu while not connected to any server. Matchmaking and invites happen from there.
         private IEnumerator StartLobby()
         {
             CurrentClientState = ClientState.StartingLobby;
-
-            _ = m_photonRealtime.StartLobby();
-            m_photonRealtime.Client.AddCallbackTarget(this);
-
-            yield return new WaitUntil(() => m_photonRealtime.Client.InLobby);
+            CurrentRoom = null;
+            yield return new WaitUntil(() => !NetworkManager.Singleton.ShutdownInProgress);
 
             CurrentClientState = ClientState.ConnectedToLobby;
 
             StartLobbyCallback?.Invoke();
 
-            Debug.LogWarning("You are in the Lobby.");
+            Debug.Log("You are in the Lobby.");
         }
 
-        private IEnumerator StartHost()
+        /// <summary>Dedicated server: listen on all interfaces.</summary>
+        public void StartServer(ushort port)
         {
-            CurrentClientState = ClientState.StartingHost;
+            CurrentClientState = ClientState.StartingServer;
+            m_transport.SetConnectionData("0.0.0.0", port, "0.0.0.0");
 
-            _ = NetworkManager.Singleton.StartHost();
-            m_photonRealtime.Client.AddCallbackTarget(this);
-
-            NetworkManager.Singleton.OnClientDisconnectCallback += OnClientDisconnected;
-            yield return new WaitUntil(() => m_photonRealtime.Client.InRoom);
-            if (CurrentClientState != ClientState.StartingHost)
-                yield break;
+            if (!NetworkManager.Singleton.StartServer())
+            {
+                Debug.LogError("NetworkManager.StartServer failed.");
+                CurrentClientState = ClientState.Disconnected;
+                return;
+            }
 
             CurrentClientState = ClientState.Connected;
-
-            StartHostCallback.Invoke();
-
-            Debug.LogWarning("You are the host.");
-            yield break;
+            Debug.Log($"Server listening on 0.0.0.0:{port}.");
+            StartServerCallback?.Invoke();
         }
 
-        private IEnumerator StartClient()
+        /// <summary>Client: connect to a dedicated server, retrying while it boots.</summary>
+        public void ConnectToServer(string ipAddress, ushort port, string sessionId)
+        {
+            if (CurrentClientState is ClientState.StartingClient or ClientState.Connected)
+            {
+                Debug.LogWarning("Already connecting or connected, leaving the current server first.");
+                Leave();
+            }
+
+            _ = StartCoroutine(StartClient(ipAddress, port, sessionId));
+        }
+
+        private IEnumerator StartClient(string ipAddress, ushort port, string sessionId)
         {
             CurrentClientState = ClientState.StartingClient;
+            CurrentRoom = sessionId;
+            m_hasFailureCode = false;
 
             var networkManager = NetworkManager.Singleton;
+            yield return new WaitUntil(() => !networkManager.ShutdownInProgress);
+
             if (GetOnClientConnectingPayloadFunc != null)
             {
                 var payload = GetOnClientConnectingPayloadFunc();
-                var payloadBytes = System.Text.Encoding.UTF8.GetBytes(payload);
-
-                networkManager.NetworkConfig.ConnectionData = payloadBytes;
+                networkManager.NetworkConfig.ConnectionData = System.Text.Encoding.UTF8.GetBytes(payload);
             }
 
-            _ = networkManager.StartClient();
-            m_photonRealtime.Client.AddCallbackTarget(this);
+            for (var attempt = 1; attempt <= m_connectAttempts; attempt++)
+            {
+                if (CurrentClientState != ClientState.StartingClient)
+                    yield break;
 
-            NetworkManager.Singleton.CustomMessagingManager.RegisterNamedMessageHandler(
-                nameof(ReceiveServerToClientSetDisconnectReason_CustomMessage),
-                ReceiveServerToClientSetDisconnectReason_CustomMessage);
+                Debug.Log($"Connecting to {ipAddress}:{port} (attempt {attempt}/{m_connectAttempts}).");
+                m_transport.SetConnectionData(ipAddress, port);
+                if (!networkManager.StartClient())
+                {
+                    Debug.LogError("NetworkManager.StartClient failed.");
+                    break;
+                }
 
-            yield return WaitForLocalPlayerObject();
+                networkManager.CustomMessagingManager.RegisterNamedMessageHandler(
+                    nameof(ReceiveServerToClientSetDisconnectReason_CustomMessage),
+                    ReceiveServerToClientSetDisconnectReason_CustomMessage);
+
+                // Wait until we have our player object, or the connection attempt ended.
+                yield return new WaitUntil(() => !networkManager.IsClient || HasLocalPlayerObject());
+
+                if (HasLocalPlayerObject() && CurrentClientState == ClientState.StartingClient)
+                {
+                    CurrentClientState = ClientState.Connected;
+                    StartClientCallback?.Invoke();
+                    Debug.Log("You are a client.");
+                    yield break;
+                }
+
+                // The server answered and refused us (full arena): don't retry.
+                if (m_hasFailureCode)
+                    break;
+
+                yield return new WaitUntil(() => !networkManager.ShutdownInProgress);
+                yield return new WaitForSeconds(m_connectRetryDelaySeconds);
+            }
+
             if (CurrentClientState != ClientState.StartingClient)
                 yield break;
-            
-            if (NetworkManager.Singleton.SpawnManager == null)
-            {
-                CurrentClientState = ClientState.Disconnected;
-                Debug.LogWarning("SpawnManager was destroyed. Didn't connect.");
-                yield break;
-            }
 
-            CurrentClientState = ClientState.Connected;
-
-            StartClientCallback.Invoke();
-
-            Debug.LogWarning("You are a client.");
+            Debug.LogWarning($"Could not join the server at {ipAddress}:{port}.");
+            CurrentClientState = ClientState.Disconnected;
+            CurrentRoom = null;
+            OnConnectionFailedCallback?.Invoke(m_hasFailureCode ? m_failureCode : 0);
         }
 
-        private static WaitUntil WaitForLocalPlayerObject()
+        private static bool HasLocalPlayerObject()
         {
-            return new WaitUntil(() => NetworkManager.Singleton.LocalClient != null && (NetworkManager.Singleton.SpawnManager == null || NetworkManager.Singleton.SpawnManager.GetLocalPlayerObject() != null));
-        }
-
-        private IEnumerator RestoreHost()
-        {
-            Debug.LogWarning("Restore Host.");
-            _ = NetworkManager.Singleton.StartHost();
-            m_photonRealtime.Client.AddCallbackTarget(this);
-
-            NetworkManager.Singleton.OnClientDisconnectCallback += OnClientDisconnected;
-            yield return new WaitUntil(() => m_photonRealtime.Client.InRoom);
-            if (CurrentClientState != ClientState.RestoringHost)
-                yield break;
-            Debug.LogWarning("Restore Host Connected.");
-            CurrentClientState = ClientState.Connected;
-
-            RestoreHostCallback.Invoke();
-
-            Debug.LogWarning("You are the host.");
-        }
-
-        private IEnumerator RestoreClient()
-        {
-            Debug.LogWarning("Restore Client.");
-            // we need to delay the restore so that the host can be restored first and create the room
-            yield return new WaitForSeconds(1f);
-            m_photonRealtime.RetriesClient = 3; // We also want to add retries in case the room is not ready
-            _ = NetworkManager.Singleton.StartClient();
-            m_photonRealtime.Client.AddCallbackTarget(this);
-
-            NetworkManager.Singleton.CustomMessagingManager.RegisterNamedMessageHandler(
-                nameof(ReceiveServerToClientSetDisconnectReason_CustomMessage),
-                ReceiveServerToClientSetDisconnectReason_CustomMessage);
-
-            yield return WaitForLocalPlayerObject();
-            if (CurrentClientState != ClientState.RestoringClient)
-                yield break;
-            m_photonRealtime.RetriesClient = 0;
-            Debug.LogWarning("Restore Client Connected.");
-            CurrentClientState = ClientState.Connected;
-
-            RestoreClientCallback.Invoke();
-
-            Debug.LogWarning("You are a client.");
-        }
-
-        private IEnumerator RestoreClientFailed()
-        {
-            yield return null;
-            OnRestoreFailedCallback?.Invoke(m_failureCode);
-        }
-
-        public void OnDisconnected(DisconnectCause cause)
-        {
-            Debug.LogWarning($"OnDisconnected: {cause}");
-
-            NetworkManager.Singleton.OnClientDisconnectCallback -= OnClientDisconnected;
-
-            // For some reason, sometimes another shutdown is coming,
-            // but won't progress unless you start the client.
-            if (cause is DisconnectCause.DisconnectByClientLogic && NetworkManager.Singleton.ShutdownInProgress)
-            {
-                _ = NetworkManager.Singleton.StartClient();
-                m_photonRealtime.Client.AddCallbackTarget(this);
-                return;
-            }
-
-            if (m_callFailureOnDisconnect)
-            {
-                m_callFailureOnDisconnect = false;
-                CurrentClientState = ClientState.Disconnected;
-                _ = StartCoroutine(RestoreClientFailed());
-                return;
-            }
-
-            switch (CurrentClientState)
-            {
-                case ClientState.StartingHost:
-                    // happened because of room name conflict, meaning this 
-                    // photon room already exist, so join as a client instead
-                    Debug.LogWarning("HOSTING FAILED. ATTEMPTING TO JOIN AS CLIENT INSTEAD.");
-                    CurrentClientState = ClientState.StartingClient;
-                    StopCoroutine(StartHost());
-                    _ = StartCoroutine(StartClient());
-                    break;
-
-                case ClientState.StartingClient:
-                    // happened because room may have stopped being hosted while joining it
-                    if (!CanMigrateAsHost())
-                    {
-                        Debug.LogWarning("JOINING AS CLIENT FAILED AS NON MIGRATING TO HOST, CALL RESTORE CLIENT FAILED.");
-                        _ = StartCoroutine(RestoreClientFailed());
-                    }
-                    else
-                    {
-                        Debug.LogWarning("JOINING AS CLIENT FAILED. ATTEMPTING TO HOST INSTEAD.");
-                        CurrentClientState = ClientState.StartingHost;
-                        StopCoroutine(StartClient());
-                        _ = StartCoroutine(StartHost());
-                    }
-
-                    break;
-
-                case ClientState.MigratingHost:
-                    Debug.LogWarning("MIGRATING AS HOST.");
-                    CurrentClientState = ClientState.RestoringHost;
-                    _ = StartCoroutine(RestoreHost());
-                    break;
-
-                case ClientState.MigratingClient:
-                    // there is a possibility that client migration fails while the fallback host
-                    // is taking over as host, meaning this codepath might be taken more than once
-                    Debug.LogWarning("MIGRATING AS CLIENT.");
-                    m_restoreClientRetries = 0;
-                    CurrentClientState = ClientState.RestoringClient;
-                    _ = StartCoroutine(RestoreClient());
-                    break;
-
-                case ClientState.RestoringHost:
-                    Debug.LogWarning("RESTORING HOST FAILED. RESTORING AS CLIENT INSTEAD.");
-                    CurrentClientState = ClientState.RestoringClient;
-                    StopCoroutine(RestoreHost());
-                    _ = StartCoroutine(RestoreClient());
-                    break;
-
-                case ClientState.RestoringClient:
-                    StopCoroutine(RestoreClient());
-                    // if we don't restore as host try as client again
-                    if (!CanMigrateAsHost())
-                    {
-                        m_restoreClientRetries++;
-                        if (m_restoreClientRetries <= m_retryToRestoreClientCount)
-                        {
-                            Debug.LogWarning("RESTORING CLIENT FAILED AS NON MIGRATING TO HOST. TRYING AGAIN.");
-                            _ = StartCoroutine(RestoreClient());
-                        }
-                        else
-                        {
-                            Debug.LogWarning($"RESTORING CLIENT FAILED AS NON MIGRATING TO HOST. FAILED AFTER {m_restoreClientRetries} tries.");
-                            _ = StartCoroutine(RestoreClientFailed());
-                        }
-                    }
-                    else
-                    {
-                        Debug.LogWarning("RESTORING CLIENT FAILED. RESTORING AS HOST INSTEAD.");
-                        CurrentClientState = ClientState.RestoringHost;
-                        _ = StartCoroutine(RestoreHost());
-                    }
-
-                    break;
-
-                case ClientState.SwitchingPhotonRealtimeRoom:
-                    Debug.LogWarning("SWITCHING ROOM.");
-                    if (CurrentRoom == null)
-                    {
-                        CurrentClientState = ClientState.StartingHost;
-                        _ = StartCoroutine(StartHost());
-                    }
-                    else
-                    {
-                        CurrentClientState = ClientState.StartingClient;
-                        _ = StartCoroutine(StartClient());
-                    }
-                    break;
-
-                case ClientState.Connected:
-                    if (cause == DisconnectCause.ServerTimeout)
-                    {
-                        Debug.LogWarning("SERVER TIMEOUT. RESTORING AS CLIENT.");
-                        CurrentClientState = ClientState.RestoringClient;
-                        _ = StartCoroutine(RestoreClient());
-                    }
-                    break;
-                case ClientState.StartingLobby:
-                    Debug.LogWarning("DISCONNECTED FROM LOBBY.");
-                    break;
-                case ClientState.ConnectedToLobby:
-                    if (cause == DisconnectCause.ServerTimeout)
-                    {
-                        Debug.LogWarning("SERVER TIMEOUT IN LOBBY. RESTORING IN LOBBY.");
-                        CurrentClientState = ClientState.StartingLobby;
-                        _ = StartCoroutine(StartLobby());
-                    }
-                    break;
-                case ClientState.Disconnecting:
-                    CurrentClientState = ClientState.Disconnected;
-                    break;
-
-                case ClientState.SwitchingLobby:
-                    Debug.LogWarning("SWITCHING TO NEW LOBBY REGION.");
-                    CurrentClientState = ClientState.StartingLobby;
-                    _ = StartCoroutine(StartLobby());
-                    break;
-                case ClientState.Disconnected:
-                    break;
-                default:
-                    break;
-            }
+            var nm = NetworkManager.Singleton;
+            return nm.IsConnectedClient && nm.LocalClient != null && nm.SpawnManager != null &&
+                   nm.SpawnManager.GetLocalPlayerObject() != null;
         }
 
         private void OnClientConnected(ulong clientId)
         {
-            m_photonRealtime.Client.LoadBalancingPeer.SendInCreationOrder = false;
-
-            IEnumerator Routine()
-            {
-                // For some reason, OnClientConnectedCallback is called before OnServerStarted, so wait
-                if (NetworkManager.Singleton.IsHost)
-                    yield return new WaitUntil(() => CurrentClientState == ClientState.Connected);
-                OnClientConnectedCallback.Invoke(clientId);
-            }
-            _ = StartCoroutine(Routine());
+            OnClientConnectedCallback?.Invoke(clientId);
         }
 
         private void OnClientDisconnected(ulong clientId)
         {
-            OnClientDisconnectedCallback.Invoke(clientId);
+            var nm = NetworkManager.Singleton;
+            if (nm.IsServer)
+            {
+                OnClientDisconnectedCallback?.Invoke(clientId);
+                return;
+            }
+
+            // On a client this is our own disconnection. While connecting, StartClient retries.
+            if (CurrentClientState == ClientState.Connected)
+            {
+                Debug.LogWarning("Disconnected from the server.");
+                CurrentClientState = ClientState.Disconnected;
+                CurrentRoom = null;
+                OnConnectionFailedCallback?.Invoke(m_hasFailureCode ? m_failureCode : 0);
+            }
         }
 
         public void Leave()
         {
-            if (CurrentClientState == ClientState.Connected)
+            CurrentRoom = null;
+            if (NetworkManager.Singleton.IsListening)
             {
                 CurrentClientState = ClientState.Disconnecting;
                 NetworkManager.Singleton.Shutdown();
+                _ = StartCoroutine(WaitForShutdown());
             }
             else
             {
@@ -426,52 +240,17 @@ namespace Meta.Multiplayer.Core
             }
         }
 
-        public void OnMasterClientSwitched(Player newMasterClient)
+        private IEnumerator WaitForShutdown()
         {
-            Debug.LogWarning("HOST LEFT, MIGRATING...");
-
-            CurrentClientState = OnMasterClientSwitchedCallback() == NetworkManager.Singleton.LocalClientId && CanMigrateAsHost()
-                ? ClientState.MigratingHost
-                : ClientState.MigratingClient;
-            OnHostLeftAndStartingMigration?.Invoke();
-        }
-
-        private bool CanMigrateAsHost()
-        {
-            // If no function provided we can migrate as an Host
-            return CanMigrateAsHostFunc == null || CanMigrateAsHostFunc();
-        }
-
-        public void SwitchPhotonRealtimeRoom(string room, bool isHosting, string region)
-        {
-            m_photonRealtime.RoomName = room;
-            m_photonRealtime.RegionOverride = region;
-            if (m_photonRealtime.Client.InRoom)
-            {
-                CurrentClientState = ClientState.SwitchingPhotonRealtimeRoom;
-
-                NetworkManager.Singleton.Shutdown();
-            }
-            else
-            {
-                if (isHosting)
-                {
-                    // When starting has host we want to use private rooms
-                    m_photonRealtime.UsePrivateRoom = true;
-                    _ = StartCoroutine(StartHost());
-                }
-                else
-                {
-                    m_photonRealtime.UsePrivateRoom = false;
-                    _ = StartCoroutine(StartClient());
-                }
-            }
+            yield return new WaitUntil(() => !NetworkManager.Singleton.ShutdownInProgress);
+            if (CurrentClientState == ClientState.Disconnecting)
+                CurrentClientState = ClientState.Disconnected;
         }
 
         private void OnDisconnectReasonReceived(int failureCode)
         {
             m_failureCode = failureCode;
-            m_callFailureOnDisconnect = true;
+            m_hasFailureCode = true;
         }
 
         public static void ReceiveServerToClientSetDisconnectReason_CustomMessage(ulong clientID, FastBufferReader reader)
@@ -479,20 +258,5 @@ namespace Meta.Multiplayer.Core
             reader.ReadValueSafe(out int status);
             s_onDisconnectReasonReceivedStatic(status);
         }
-
-        // no need to implement them at the moment
-        public void OnConnected() { }
-        public void OnConnectedToMaster() { }
-
-        public void OnRegionListReceived(RegionHandler regionHandler)
-        {
-            EnabledRegions = regionHandler.EnabledRegions;
-        }
-        public void OnCustomAuthenticationResponse(Dictionary<string, object> data) { }
-        public void OnCustomAuthenticationFailed(string debugMessage) { }
-        public void OnPlayerEnteredRoom(Player newPlayer) { }
-        public void OnPlayerLeftRoom(Player otherPlayer) { }
-        public void OnRoomPropertiesUpdate(ExitGames.Client.Photon.Hashtable propertiesThatChanged) { }
-        public void OnPlayerPropertiesUpdate(Player targetPlayer, ExitGames.Client.Photon.Hashtable changedProps) { }
     }
 }

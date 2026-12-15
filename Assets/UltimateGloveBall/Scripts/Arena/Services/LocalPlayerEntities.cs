@@ -41,16 +41,14 @@ namespace UltimateGloveBall.Arena.Services
             DontDestroyOnLoad(this);
             var networkLayer = UGBApplication.Instance.NetworkLayer;
             networkLayer.OnClientDisconnectedCallback += OnClientDisconnected;
-            networkLayer.StartHostCallback += OnHostStarted;
-            networkLayer.RestoreHostCallback += OnHostStarted;
+            networkLayer.StartServerCallback += OnServerStarted;
         }
 
         private void OnDestroy()
         {
             var networkLayer = UGBApplication.Instance.NetworkLayer;
             networkLayer.OnClientDisconnectedCallback -= OnClientDisconnected;
-            networkLayer.StartHostCallback -= OnHostStarted;
-            networkLayer.RestoreHostCallback -= OnHostStarted;
+            networkLayer.StartServerCallback -= OnServerStarted;
         }
 
         public PlayerGameObjects GetPlayerObjects(ulong clientId)
@@ -142,7 +140,7 @@ namespace UltimateGloveBall.Arena.Services
             return PlayerInputController.Instance.MovementEnabled;
         }
 
-        private void OnHostStarted()
+        private void OnServerStarted()
         {
             PlayerIds.Clear();
             m_playerObjects.Clear();

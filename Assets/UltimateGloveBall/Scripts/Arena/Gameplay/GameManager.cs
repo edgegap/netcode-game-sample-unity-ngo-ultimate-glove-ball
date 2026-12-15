@@ -37,11 +37,6 @@ namespace UltimateGloveBall.Arena.Gameplay
             PostGame,
         }
 
-        private struct GameStateSave
-        {
-            public double TimeRemaining;
-        }
-
         [SerializeField] private GameState m_gameState;
         [SerializeField] private GameObject m_startGameButtonContainer;
         [SerializeField] private GameObject m_restartGameButtonContainer;
@@ -71,8 +66,6 @@ namespace UltimateGloveBall.Arena.Gameplay
         private NetworkVariable<TeamColor> m_teamBColor = new(TeamColor.Profile1TeamB);
         private bool m_teamColorIsSet = false;
 
-        private GameStateSave m_gameStateSave;
-
         private int m_previousSecondsLeft = int.MaxValue;
 
         public GamePhase CurrentPhase => m_currentGamePhase.Value;
@@ -83,7 +76,6 @@ namespace UltimateGloveBall.Arena.Gameplay
         {
             m_currentGamePhase.OnValueChanged += OnPhaseChanged;
             m_gameStartTime.OnValueChanged += OnStartTimeChanged;
-            UGBApplication.Instance.NetworkLayer.OnHostLeftAndStartingMigration += OnHostMigrationStarted;
         }
 
         private void OnStartTimeChanged(double previousvalue, double newvalue)
@@ -95,19 +87,10 @@ namespace UltimateGloveBall.Arena.Gameplay
             }
         }
 
-        private void OnHostMigrationStarted()
-        {
-            if (m_currentGamePhase.Value == GamePhase.InGame)
-            {
-                m_gameStateSave.TimeRemaining = m_gameEndTime.Value - NetworkManager.Singleton.ServerTime.Time;
-            }
-        }
-
         private void OnDisable()
         {
             m_currentGamePhase.OnValueChanged -= OnPhaseChanged;
             m_gameStartTime.OnValueChanged -= OnStartTimeChanged;
-            UGBApplication.Instance.NetworkLayer.OnHostLeftAndStartingMigration -= OnHostMigrationStarted;
         }
 
         public void RegisterPhaseListener(IGamePhaseListener listener)
@@ -160,26 +143,7 @@ namespace UltimateGloveBall.Arena.Gameplay
                 }
                 OnColorUpdatedClientRPC(m_teamAColor.Value, m_teamBColor.Value);
 
-                if (m_currentGamePhase.Value is GamePhase.PreGame)
-                {
-                    m_startGameButtonContainer.SetActive(true);
-                }
-                else if (m_currentGamePhase.Value is GamePhase.PostGame)
-                {
-                    m_restartGameButtonContainer.SetActive(true);
-                }
-
                 m_obstacleManager.SetTeamColor(TeamAColor, TeamBColor);
-
-                // If we comeback from a host migration we need to handle the different states
-                if (currentPhase == GamePhase.CountDown)
-                {
-                    StartCountdown();
-                }
-                else if (currentPhase == GamePhase.InGame)
-                {
-                    HandleInGameHostMigration(m_gameStateSave.TimeRemaining);
-                }
             }
 
             if (m_currentGamePhase.Value == GamePhase.PreGame)
@@ -198,6 +162,10 @@ namespace UltimateGloveBall.Arena.Gameplay
             {
                 m_countdownView.Show(m_gameStartTime.Value);
             }
+
+            // Edgegap: on a dedicated server no player is the host, so every player gets the Start and Restart buttons.
+            m_startGameButtonContainer.SetActive(newvalue == GamePhase.PreGame);
+            m_restartGameButtonContainer.SetActive(newvalue == GamePhase.PostGame);
 
             if (newvalue == GamePhase.PostGame)
             {
@@ -221,6 +189,13 @@ namespace UltimateGloveBall.Arena.Gameplay
 
         public void StartGame()
         {
+            // Edgegap: buttons are pressed on clients, the server runs the match.
+            if (!IsServer)
+            {
+                StartGameServerRpc();
+                return;
+            }
+
             if (m_currentGamePhase.Value is GamePhase.PreGame or GamePhase.PostGame)
             {
                 m_gameState.Score.Reset();
@@ -237,6 +212,12 @@ namespace UltimateGloveBall.Arena.Gameplay
                 ((ArenaPlayerSpawningManager)SpawningManagerBase.Instance).ResetInGameSpawnPoints();
                 RespawnAllPlayers();
             }
+        }
+
+        [ServerRpc(RequireOwnership = false)]
+        private void StartGameServerRpc()
+        {
+            StartGame();
         }
 
         [ClientRpc]
@@ -430,13 +411,6 @@ namespace UltimateGloveBall.Arena.Gameplay
                     OnRespawnClientRpc(position, rotation, m_currentGamePhase.Value, clientRpcParams);
                 }
             }
-        }
-
-        private void HandleInGameHostMigration(double timeRemaining)
-        {
-            m_currentGamePhase.Value = GamePhase.InGame;
-            m_gameEndTime.Value = NetworkManager.Singleton.ServerTime.Time + timeRemaining;
-            m_ballSpawner.SpawnInitialBalls();
         }
 
         [ClientRpc]

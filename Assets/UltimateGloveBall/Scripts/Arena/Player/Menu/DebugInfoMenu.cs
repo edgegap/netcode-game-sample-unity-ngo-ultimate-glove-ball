@@ -23,7 +23,8 @@ namespace UltimateGloveBall.Arena.Player.Menu
 
         private void OnEnable()
         {
-            m_regionText.text = NetworkRegionMapping.GetRegionShortName(UGBApplication.Instance.NetworkLayer.GetRegion());
+            // Edgegap: the server's session ID (deployment and port) replaces the Photon region.
+            m_regionText.text = UGBApplication.Instance.NetworkLayer.CurrentRoom ?? "-";
         }
 
         public override void OnUpdate()
