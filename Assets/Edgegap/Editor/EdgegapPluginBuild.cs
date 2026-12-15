@@ -24,7 +24,15 @@ public static class EdgegapPluginBuild
             return;
         }
 
-        var report = (BuildReport)utils.GetMethod("BuildServer").Invoke(null, new object[] { "EdgegapServer" });
+        BuildReport report;
+        try
+        {
+            report = (BuildReport)utils.GetMethod("BuildServer").Invoke(null, new object[] { "EdgegapServer" });
+        }
+        finally
+        {
+            EdgegapServerBuildXR.Restore(); // batchmode exits before the editor update that would restore XR
+        }
         Debug.Log($"EdgegapPluginBuild | {report.summary.result}: {report.summary.outputPath}");
         EditorApplication.Exit(report.summary.result == BuildResult.Succeeded ? 0 : 1);
     }
