@@ -10,7 +10,8 @@
         "GUID:1f4d40f5e4a05e64e9b596637963c0bc",
         "GUID:b59fae9c7ebc1574e8690f2570b29d6f",
         "GUID:8e3c55029ca641543bf030857af4d525",
-        "GUID:51c2c203806c51b44a2e1b60d78e3429"
+        "GUID:51c2c203806c51b44a2e1b60d78e3429",
+        "Unity.Networking.Transport"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],
