@@ -162,7 +162,8 @@ namespace UltimateGloveBall.Arena.Player
 
         private void OnUserIconChanged(FixedString128Bytes oldIcon, FixedString128Bytes newIcon)
         {
-            if (m_playerNameVisual != null)
+            // Edgegap: the dedicated server has no UserIconManager.
+            if (m_playerNameVisual != null && UserIconManager.Instance != null)
             {
                 var iconSku = newIcon.ConvertToString();
                 var icon = UserIconManager.Instance.GetIconForSku(iconSku);

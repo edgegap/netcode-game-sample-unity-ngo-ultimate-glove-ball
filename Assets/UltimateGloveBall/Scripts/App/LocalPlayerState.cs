@@ -66,6 +66,12 @@ namespace UltimateGloveBall.App
 
             PlayerUid = PlayerPrefs.GetString("PlayerUid", GeneratePlayerID());
             PlayerPrefs.SetString("PlayerUid", PlayerUid);
+            // Edgegap: several desktop clients on one PC share PlayerPrefs; -edgegapPlayerSuffix keeps their IDs apart.
+            var edgegapSuffix = EdgegapBootstrap.Arg("-edgegapPlayerSuffix");
+            if (!string.IsNullOrEmpty(edgegapSuffix))
+            {
+                PlayerUid += edgegapSuffix;
+            }
 #if UNITY_EDITOR
             // When using multiple editors for the same project we need to append a unique id based on
             // the location of the project, since it will be unique per instances of editors.

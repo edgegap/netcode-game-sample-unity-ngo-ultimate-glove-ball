@@ -77,7 +77,11 @@ namespace UltimateGloveBall.Arena.Player
             m_flying.OnValueChanged += OnFlyingStateChanged;
 
             m_zipAudioSource = new GameObject("ZipSound").AddComponent<AudioSource>();
-            m_zipAudioSource.outputAudioMixerGroup = AudioController.Instance.SfxGroup;
+            // Edgegap: the dedicated server has no AudioController.
+            if (AudioController.Instance != null)
+            {
+                m_zipAudioSource.outputAudioMixerGroup = AudioController.Instance.SfxGroup;
+            }
             m_zipAudioSource.clip = m_zipSound;
             m_zipAudioSource.spatialize = true;
             GetComponent<ClientNetworkTransform>().IgnoreUpdates = true;

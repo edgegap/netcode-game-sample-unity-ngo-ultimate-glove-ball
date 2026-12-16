@@ -36,5 +36,23 @@ public static class EdgegapPluginBuild
         Debug.Log($"EdgegapPluginBuild | {report.summary.result}: {report.summary.outputPath}");
         EditorApplication.Exit(report.summary.result == BuildResult.Succeeded ? 0 : 1);
     }
+
+    // Windows desktop client for local tests without a headset (XR stays on: with no headset it runs flat).
+    // Run: Builds\WindowsClient\UltimateGloveBall.exe -edgegapConnect 127.0.0.1:7777
+    public static void BuildWindowsClient()
+    {
+        EditorUserBuildSettings.standaloneBuildSubtarget = StandaloneBuildSubtarget.Player;
+        if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.StandaloneWindows64)
+            EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Standalone, BuildTarget.StandaloneWindows64);
+        var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+        {
+            scenes = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray(),
+            target = BuildTarget.StandaloneWindows64,
+            subtarget = (int)StandaloneBuildSubtarget.Player,
+            locationPathName = "Builds/WindowsClient/UltimateGloveBall.exe",
+        });
+        Debug.Log($"EdgegapPluginBuild | Client {report.summary.result}: {report.summary.outputPath}");
+        EditorApplication.Exit(report.summary.result == BuildResult.Succeeded ? 0 : 1);
+    }
 }
 #endif

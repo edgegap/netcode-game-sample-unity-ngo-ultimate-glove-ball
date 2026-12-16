@@ -83,6 +83,11 @@ namespace UltimateGloveBall.App
                 yield return new WaitUntil(() => !string.IsNullOrWhiteSpace(LocalPlayerState.Username));
             }
 #else
+            // Edgegap: desktop clients without the Meta PC app get a test name, like the Quest path above.
+            if (string.IsNullOrWhiteSpace(LocalPlayerState.Username))
+            {
+                LocalPlayerState.Init($"TestUser-{Random.Range(0, 100)}", (ulong)Random.Range(0, 100000));
+            }
             m_launchType = LaunchType.Normal;
 #endif
             _ = BlockUserManager.Instance.Initialize();
