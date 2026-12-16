@@ -70,6 +70,7 @@ PlayerSettings:
   androidStartInFullscreen: 1
   androidRenderOutsideSafeArea: 1
   androidUseSwappy: 1
+  androidDisplayOptions: 1
   androidBlitType: 0
   androidResizeableActivity: 0
   androidDefaultWindowWidth: 1920
@@ -143,6 +144,7 @@ PlayerSettings:
   tvOSBundleVersion: 1.0
   bundleVersion: 2.1.0
   preloadedAssets:
+  - {fileID: 0}
   - {fileID: 0}
   - {fileID: 0}
   - {fileID: 0}
@@ -857,8 +859,9 @@ PlayerSettings:
     PS5: PHOTON_VOICE_DEFINED
     QNX: PHOTON_VOICE_DEFINED
     ReservedCFE: PHOTON_VOICE_DEFINED
+    Server: EDGEGAP_PLUGIN_SERVERS
     Stadia: PHOTON_VOICE_DEFINED
-    Standalone: CROSS_PLATFORM_INPUT;OVR_PLATFORM_ASYNC_MESSAGES;PHOTON_VOICE_DEFINED;ISDK_OPENXR_HAND
+    Standalone: CROSS_PLATFORM_INPUT;OVR_PLATFORM_ASYNC_MESSAGES;PHOTON_VOICE_DEFINED;ISDK_OPENXR_HAND;EDGEGAP_PLUGIN_SERVERS
     VisionOS: PHOTON_VOICE_DEFINED
     WebGL: PHOTON_VOICE_DEFINED
     Windows Store Apps: MOBILE_INPUT;PHOTON_VOICE_DEFINED
