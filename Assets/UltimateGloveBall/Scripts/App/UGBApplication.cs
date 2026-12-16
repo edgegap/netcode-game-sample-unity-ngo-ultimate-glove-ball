@@ -133,6 +133,13 @@ namespace UltimateGloveBall.App
             NetworkLayer.Init(EdgegapSessionAddress.IsServerSession(sessionId)
                 ? () => NavigationController.JoinSessionRoutine(sessionId, LocalPlayerState.IsSpectator)
                 : null);
+
+            // Edgegap: -edgegapQuickMatch presses Quick Match once in the lobby (headset-free tests).
+            if (EdgegapBootstrap.HasFlag("-edgegapQuickMatch") && !EdgegapSessionAddress.IsServerSession(sessionId))
+            {
+                yield return new WaitUntil(() => NetworkLayer.CurrentClientState == NetworkLayer.ClientState.ConnectedToLobby);
+                NavigationController.NavigateToMatch(false);
+            }
         }
 
         private void InitServer()
