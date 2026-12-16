@@ -6,16 +6,56 @@ The VR Developer Tools team created Ultimate Glove Ball to showcase how to build
 
 This codebase serves as a reference and template for multiplayer VR games. You can try the game on the [Meta Horizon Store - Ultimate Glove Ball](https://www.meta.com/en-gb/experiences/ultimate-glove-ball/5704438046269164/).
 
+## This fork: dedicated servers on Edgegap
+
+In Meta's original, one headset hosts each arena over Photon Realtime, and host migration takes over when that player leaves. In this fork, every arena runs on an authoritative dedicated server: a headless Linux build of the same Unity project, started on demand by [Edgegap](https://edgegap.com) near the players and stopped when the arena empties. No player hosts, so leaving never ends anyone else's match.
+
+What changed, in short:
+
+- **Transport:** Unity Transport (UDP 7777) to the server replaces Photon Realtime rooms. Host migration is gone.
+- **Matchmaking:** Quick Match and Host Match ask the Edgegap Matchmaker for a server (profiles `quick`, 2 to 6 players, and `private`, for a match you invite friends to).
+- **Invites and Join:** Meta group presence carries the server's session ID, so friends who accept an invite or press Join land on the same server. Watch Match goes through the Friends list.
+- **Lifecycle:** the server stops its own deployment once the arena is empty.
+- **Unchanged:** gameplay, Meta Avatars, the Platform SDK features and Photon Voice.
+
+Every changed file and the reason for it: [CHANGES.md](./CHANGES.md). Design notes: [docs/architecture-before.md](./docs/architecture-before.md) and [docs/architecture-after.md](./docs/architecture-after.md).
+
+### Run a server locally
+
+1. Build the Linux server: **Tools > Edgegap Server Hosting** > **Build server**, or from the command line:
+
+    ```sh
+    <Unity> -batchmode -nographics -projectPath . -executeMethod EdgegapPluginBuild.BuildServer -logFile build-server.log
+    ```
+
+2. Build and run the image with the plugin's Dockerfile:
+
+    ```sh
+    docker build --platform linux/amd64 -f Library/PackageCache/com.edgegap.unity-servers-plugin@<hash>/Editor/Dockerfile -t ugb-server .
+    docker run -p 7777:7777/udp -e ARBITRIUM_PORT_GAMEPORT_INTERNAL=7777 ugb-server
+    ```
+
+3. Start clients with `-edgegapConnect 127.0.0.1:7777`. For two desktop clients on one PC, build with `EdgegapPluginBuild.BuildWindowsClient` (start Unity with `-buildTarget Win64`) and give each a different `-edgegapPlayerSuffix`.
+
+### Deploy on Edgegap
+
+1. In **Tools > Edgegap Server Hosting**, choose **Sign in with Edgegap**, then **Build, Containerize, and Upload**. The plugin uploads the image and creates an application version. Use port `7777` UDP, named `gameport`.
+2. In [matchmaker-config.json](./matchmaker-config.json), replace `REPLACE-WITH-APP-VERSION` with your version name. On the [Matchmaker dashboard page](https://app.edgegap.com/matchmaker-management-v2/matchmakers/list), click **Create Matchmaker**, upload the file and choose **Create and Start**.
+3. Paste the matchmaker's **API URL** and **Auth Token** into [Assets/Edgegap/Resources/EdgegapSettings.asset](./Assets/Edgegap/Resources/EdgegapSettings.asset), or pass them at launch with `-edgegapMatchmakerUrl` and `-edgegapAuthToken`. Keep the token out of public commits.
+4. Build the Quest app and press Quick Match. `-edgegapQuickMatch` presses it for you on desktop test clients.
+
+Voice chat still uses Photon Voice: set your Photon Voice App ID as described in [Configuration](./Documentation/Configuration.md#photon-configuration). A Photon Realtime App ID is no longer needed.
+
 ## Project Description
 
 This application for Meta Quest devices showcases a fast-paced sports game playable with friends or strangers. It integrates user connections for joining random games or specific rooms, inviting friends, launching group parties in the same arena, or joining as a spectator. The project includes Meta Avatars for player representation and voice chat for easy communication.
 
-Built with the Unity engine, the project uses [Photon Realtime](https://github.com/Unity-Technologies/multiplayer-community-contributions/tree/main/Transports/com.community.netcode.transport.photon-realtime) as the transport layer and [Unity Netcode for GameObjects](https://github.com/Unity-Technologies/com.unity.netcode.gameobjects). It also includes [Meta Utilities](./Packages/com.meta.utilities/README.md) and [Meta Input Utilities](./Packages/com.meta.utilities.input/README.md) packages, offering useful tools and methods.
+Built with the Unity engine, this fork uses Unity Transport to a dedicated server and [Unity Netcode for GameObjects](https://github.com/Unity-Technologies/com.unity.netcode.gameobjects). It also includes [Meta Utilities](./Packages/com.meta.utilities/README.md) and [Meta Input Utilities](./Packages/com.meta.utilities.input/README.md) packages, offering useful tools and methods.
 
 ## How to Run the Project in Unity
 
-1. [Configure the project](./Documentation/Configuration.md) with Meta Quest and Photon.
-2. Use Unity 6000.0.59f2 or newer.
+1. [Configure the project](./Documentation/Configuration.md) with Meta Quest and Photon Voice.
+2. Use Unity 6000.0.66f2 or newer.
 3. Load the [Assets/UltimateGloveBall/Scenes/Startup](./Assets/UltimateGloveBall/Scenes/Startup.unity) scene.
 4. Test in the editor using two methods:
 
@@ -39,7 +79,8 @@ Built with the Unity engine, the project uses [Photon Realtime](https://github.c
 
 This project uses the following plugins and software:
 
-- [Unity](https://unity.com/download) 6000.0.59f2 or newer
+- [Unity](https://unity.com/download) 6000.0.66f2 or newer
+- [Edgegap Unity plugin](https://github.com/edgegap/buildtool-unity-plugin) and [Edgegap Unity SDK](https://github.com/edgegap/sdk-unity-sessions-matchmaker-server-browser)
 - [Dependencies Hunter](https://github.com/AlexeyPerov/Unity-Dependencies-Hunter.git#upm)
 - [Meta Avatars SDK](https://developers.meta.com/horizon/downloads/package/meta-avatars-sdk/)
 - [Meta XR Utilities](https://npm.developer.oculus.com/-/web/detail/com.meta.xr.sdk.utilities)
@@ -63,7 +104,7 @@ git lfs install
 Then, clone this repository using the "Code" button above or this command:
 
 ```sh
-git clone https://github.com/oculus-samples/Unity-UltimateGloveBall.git
+git clone https://github.com/edgegap/netcode-game-sample-unity-ngo-ultimate-glove-ball.git
 ```
 
 # Documentation
@@ -94,7 +135,7 @@ The [Photon Realtime for Netcode](https://github.com/Unity-Technologies/multipla
 
 # License
 
-Most of Ultimate GloveBall is licensed under [MIT LICENSE](./LICENSE). Files from [Text Mesh Pro](https://unity.com/legal/licenses/unity-companion-license), [Photon Voice](./Packages/Photon/Photon/license.txt), and [Photon SDK](./Packages/com.community.netcode.transport.photon-realtime@b28923aa5d/Runtime/Photon/LICENSE.md) are licensed under their respective terms.
+Most of Ultimate GloveBall is licensed under [MIT LICENSE](./LICENSE) (Meta Platforms). The Edgegap changes in this fork are also MIT. Files from [Text Mesh Pro](https://unity.com/legal/licenses/unity-companion-license), [Photon Voice](./Packages/Photon/Photon/license.txt), and [Photon SDK](./Packages/com.community.netcode.transport.photon-realtime@b28923aa5d/Runtime/Photon/LICENSE.md) are licensed under their respective terms.
 
 # Contribution
 
