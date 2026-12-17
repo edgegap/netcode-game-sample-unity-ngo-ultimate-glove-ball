@@ -37,12 +37,57 @@ Every changed file and the reason for it: [CHANGES.md](./CHANGES.md). Design not
 
 3. Start clients with `-edgegapConnect 127.0.0.1:7777`. For two desktop clients on one PC, build with `EdgegapPluginBuild.BuildWindowsClient` (start Unity with `-buildTarget Win64`) and give each a different `-edgegapPlayerSuffix`.
 
-### Deploy on Edgegap
+### Set up with the API
 
-1. In **Tools > Edgegap Server Hosting**, choose **Sign in with Edgegap**, then **Build, Containerize, and Upload**. The plugin uploads the image and creates an application version. Use port `7777` UDP, named `gameport`.
-2. In [matchmaker-config.json](./matchmaker-config.json), replace `REPLACE-WITH-APP-VERSION` with your version name. On the [Matchmaker dashboard page](https://app.edgegap.com/matchmaker-management-v2/matchmakers/list), click **Create Matchmaker**, upload the file and choose **Create and Start**.
-3. Paste the matchmaker's **API URL** and **Auth Token** into [Assets/Edgegap/Resources/EdgegapSettings.asset](./Assets/Edgegap/Resources/EdgegapSettings.asset), or pass them at launch with `-edgegapMatchmakerUrl` and `-edgegapAuthToken`. Keep the token out of public commits.
+One script does the whole Edgegap side with your API token (dashboard: **User Settings > Tokens**): it creates your container registry, pushes the server image with short-lived credentials, creates the application and its version (UDP port `7777`, named `gameport`), creates a free Matchmaker from [matchmaker-config.json](./matchmaker-config.json) (profiles `quick`, 2 to 6 players, and `private`), starts it and prints its URL and token. Run it again at any time: it reuses what exists, and it starts the Matchmaker again after its 3-hour free window.
+
+1. Build the Linux server and the image as in "Run a server locally" above (steps 1 and 2, tag it `ugb-server`).
+2. Run the script (needs `docker`; the shell version also needs `curl` and `jq`):
+
+    ```powershell
+    $env:EDGEGAP_API_TOKEN = "token <your API token>"
+    ./scripts/edgegap-setup.ps1 -Image ugb-server
+    ```
+
+    ```sh
+    export EDGEGAP_API_TOKEN="token <your API token>"
+    ./scripts/edgegap-setup.sh --image ugb-server
+    ```
+
+    Options: `--tag` (default: UTC `YYYYMMDD-HHMM`, used as image tag and version name), `--app`, `--name` (Matchmaker name), `--only registry|matchmaker`, `--delete` (stop and delete the Matchmaker).
+3. Pass the printed URL and token to the game with `-edgegapMatchmakerUrl` and `-edgegapAuthToken`, or paste them into [Assets/Edgegap/Resources/EdgegapSettings.asset](./Assets/Edgegap/Resources/EdgegapSettings.asset). Keep the token out of public commits.
 4. Build the Quest app and press Quick Match. `-edgegapQuickMatch` presses it for you on desktop test clients.
+
+The same steps as raw API calls (`$AUTH` is your token value, starting with `token `):
+
+```sh
+API=https://api.edgegap.com
+
+# Registry (idempotent), then 24 h credentials for the push
+curl -s -X POST $API/v3/container-registry -H "authorization: $AUTH"
+curl -s -X POST $API/v3/container-registry/short-lived-credentials -H "authorization: $AUTH" \
+  -H "content-type: application/json" -d '{"label":"ugb"}'      # -> id, username, secret
+echo "$SECRET" | docker login registry.edgegap.com --username "$USERNAME" --password-stdin
+docker tag ugb-server registry.edgegap.com/$PROJECT/ultimate-glove-ball:$TAG && docker push registry.edgegap.com/$PROJECT/ultimate-glove-ball:$TAG
+curl -s -X DELETE $API/v3/container-registry/short-lived-credentials/$CRED_ID -H "authorization: $AUTH"
+
+# Application and version
+curl -s -X POST $API/v1/app -H "authorization: $AUTH" -H "content-type: application/json" \
+  -d '{"name":"ultimate-glove-ball","is_active":true,"image":"<base64 icon>"}'
+curl -s -X POST $API/v1/app/ultimate-glove-ball/version -H "authorization: $AUTH" -H "content-type: application/json" -d '{
+  "name":"'$TAG'","is_active":true,"docker_repository":"registry.edgegap.com","registry_profile":"Edgegap",
+  "docker_image":"'$PROJECT'/ultimate-glove-ball","docker_tag":"'$TAG'","req_cpu":1024,"req_memory":2048,"req_video":0,
+  "max_duration":60,"restart_policy":"never",
+  "ports":[{"port":7777,"protocol":"UDP","to_check":true,"tls_upgrade":false,"name":"gameport"}]}'
+
+# Matchmaker: create from matchmaker-config.json (put your version name in place of REPLACE-WITH-APP-VERSION, drop its "version" key), start, read URL + token
+curl -s -X POST $API/v3/managed-services/matchmaking/instances -H "authorization: $AUTH" -H "content-type: application/json" \
+  -d '{"name":"ultimate-glove-ball","config":{...},"tier":"free","location":null,"service_version":"3.3.3"}'
+curl -s -X POST $API/v3/managed-services/matchmaking/instances/$ID/start -H "authorization: $AUTH"
+curl -s $API/v3/managed-services/matchmaking/instances/$ID/access -H "authorization: $AUTH"    # -> url, token
+```
+
+Prefer the dashboard? The plugin (**Tools > Edgegap Server Hosting**) can build, containerize and upload the image, and the Matchmaker page accepts the same [matchmaker-config.json](./matchmaker-config.json).
 
 Voice chat still uses Photon Voice: set your Photon Voice App ID as described in [Configuration](./Documentation/Configuration.md#photon-configuration). A Photon Realtime App ID is no longer needed.
 
